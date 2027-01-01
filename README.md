@@ -1,6 +1,8 @@
 [README.md](https://github.com/user-attachments/files/30628800/README.md)
 # SafePay Guard OS
 
+**Live demo:** https://safepay-guard-os.vercel.app
+
 **India's Financial Immune System** — one report becomes an antibody that immunizes thousands nearby.
 
 > Motto: **"Stop the scam before it spreads."**
