@@ -1,0 +1,141 @@
+rules_version = '2';
+
+// SafePay Guard OS - Firestore security rules.
+// Publish these in Firebase console -> Firestore Database -> Rules (see FIREBASE_SETUP.md).
+//
+// Guardrails enforced here (not just in the browser):
+//  - Only the owner can read or change their own profile (users/{uid}).
+//  - Only signed-in users with a verified email (or Google sign-in) can report.
+//  - A 20-second cooldown between any two reports from the same account.
+//  - Report text is size-limited and rejected if it still holds phone numbers,
+//    account numbers, UPI IDs or emails (the app redacts them before sending).
+//  - Scam numbers are stored under a SHA-256 hash with a masked label, and each
+//    account can add only +1 to a number, once. Who reported a number stays private.
+//  - Reports can never be edited; only their author can delete them.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function cities() {
+      return ['delhi', 'mumbai', 'kolkata', 'hyderabad', 'bengaluru', 'chennai', 'other'];
+    }
+    function reasons() {
+      return ['kyc', 'upi', 'lottery', 'arrest', 'job', 'other'];
+    }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+
+    // true when the text holds no phone/account-like digit run, UPI ID or email.
+    function noPII(s) {
+      return !s.matches('(?s).*[0-9]([ -]?[0-9]){8,}.*')
+          && !s.matches('(?s).*[A-Za-z0-9._-]+@[A-Za-z0-9.-]+.*');
+    }
+
+    // The same batch must stamp users/{uid}.lastActionAt with request.time.
+    // The users update rule below enforces the cooldown on that stamp.
+    function stampedNow() {
+      return getAfter(userPath(request.auth.uid)).data.lastActionAt == request.time;
+    }
+
+    function validProfile(d) {
+      return d.username is string && d.username.matches('^[A-Za-z0-9_.]{3,24}$')
+        && d.city in cities()
+        && (!('phone' in d) || (d.phone is string && d.phone.matches('^(|(\\+91)?[6-9][0-9]{9})$')))
+        && (!('photo' in d) || (d.photo is string && d.photo.size() <= 60000
+              && d.photo.matches('^(|data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$')));
+    }
+
+    // ---------- Private user profiles ----------
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['username', 'phone', 'city', 'photo', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && validProfile(request.resource.data);
+
+      allow update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['username', 'phone', 'city', 'photo', 'createdAt', 'lastActionAt'])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validProfile(request.resource.data)
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastActionAt'])
+          || (
+            request.resource.data.lastActionAt == request.time
+            && (!('lastActionAt' in resource.data)
+                || request.time > resource.data.lastActionAt + duration.value(20, 's'))
+          )
+        );
+    }
+
+    // ---------- Community scam reports (public, redacted) ----------
+    match /reports/{reportId} {
+      allow read: if true;
+
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly(['uid', 'type', 'risk', 'city', 'message', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.type is string
+        && request.resource.data.type.size() > 0 && request.resource.data.type.size() <= 80
+        && request.resource.data.risk is int
+        && request.resource.data.risk >= 0 && request.resource.data.risk <= 100
+        && request.resource.data.city in cities()
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 500
+        && noPII(request.resource.data.message)
+        && request.resource.data.createdAt == request.time
+        && stampedNow();
+
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------- Community scam-number blocklist ----------
+    // Doc id = SHA-256 of the normalised number or sender ID.
+    match /numbers/{h} {
+      allow read: if true;
+
+      allow create: if verified()
+        && h.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['masked', 'reason', 'count', 'firstAt', 'updatedAt'])
+        && request.resource.data.count == 1
+        && request.resource.data.masked is string
+        && request.resource.data.masked.size() > 0 && request.resource.data.masked.size() <= 24
+        && !request.resource.data.masked.matches('.*[0-9]{6,}.*')
+        && request.resource.data.reason in reasons()
+        && request.resource.data.firstAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/numbers/$(h)/reporters/$(request.auth.uid))
+        && stampedNow();
+
+      allow update: if verified()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'updatedAt'])
+        && request.resource.data.count == resource.data.count + 1
+        && request.resource.data.updatedAt == request.time
+        && !exists(/databases/$(database)/documents/numbers/$(h)/reporters/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/numbers/$(h)/reporters/$(request.auth.uid))
+        && stampedNow();
+
+      allow delete: if false;
+
+      // One marker per account per number. Private to that account.
+      match /reporters/{uid} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && verified()
+          && request.resource.data.keys().hasOnly(['at'])
+          && request.resource.data.at == request.time
+          && getAfter(/databases/$(database)/documents/numbers/$(h)).data.updatedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

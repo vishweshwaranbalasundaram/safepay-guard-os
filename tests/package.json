@@ -1,0 +1,14 @@
+{
+  "name": "safepay-guard-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prep": "sed -e 's#https://www.gstatic.com/firebasejs/10.12.2/firebase-\\([a-z-]*\\).js#firebase/\\1#' ../firebase.js > fb-node.mjs",
+    "test": "npm run prep && firebase emulators:exec --config ../firebase.json --only firestore,auth --project safepay-guard \"node rules.test.mjs ../firestore.rules && node backend.e2e.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.0",
+    "firebase": "^10.12.2",
+    "firebase-tools": "^13.0.0"
+  }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy · SafePay Guard OS</title>
+<style>body{margin:0;background:#050a1a;color:#EAF1FF;font:15px/1.65 Inter,system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:48px 22px}h1{font-size:30px;margin:0 0 6px}h2{font-size:18px;margin:28px 0 6px;color:#00F5FF}a{color:#00F5FF}p,li{color:#C6D2EA}small{color:#5A6C90}</style></head>
+<body><main>
+<h1>Privacy</h1><small>SafePay Guard OS · last updated 1 January 2027</small>
+
+<h2>What we store</h2>
+<ul>
+<li><b>Your account:</b> email address and sign-in method, handled by Google Firebase Authentication. We never see or store your password.</li>
+<li><b>Your private profile:</b> username, city, optional mobile number and optional small profile photo. Only you can read or change it.</li>
+<li><b>Scam reports you choose to send:</b> scam type, risk score, city and the message text, after we remove phone numbers, account numbers, UPI IDs, emails and OTP-like codes on your device. Reports are public so everyone can see the scam radar. They are linked to a random account ID, not your name or email.</li>
+<li><b>Scam numbers you report:</b> stored as a one-way hash with a masked label (for example +91 98••• ••210). Who reported a number is private.</li>
+</ul>
+
+<h2>What we never do</h2>
+<ul>
+<li>We never read your calls, SMS, contacts or location. A website can't.</li>
+<li>We never ask for or store your UPI PIN, OTP, CVV, card or bank details. Nobody legitimate will ever ask for them.</li>
+<li>We don't sell data or show ads.</li>
+</ul>
+
+<h2>Your controls</h2>
+<ul>
+<li>Delete any report you sent from <b>My account</b>.</li>
+<li>Delete your whole account, profile and reports from <b>My account → Delete account</b>.</li>
+</ul>
+
+<h2>Where it lives</h2>
+<p>Data is kept in Google Firebase (Cloud Firestore). The messages in the "Scam DNA" checker are analysed on your device and only leave it when you tap <b>Report to community</b>.</p>
+
+<h2>Not a replacement for the police</h2>
+<p>If you lost money, call <b>1930</b> or file at <a href="https://cybercrime.gov.in" rel="noopener">cybercrime.gov.in</a> within the first hour.</p>
+
+<p><a href="/">← Back to SafePay Guard</a></p>
+</main></body></html>

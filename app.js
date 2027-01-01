@@ -322,23 +322,15 @@ function runDemo(){
   setTimeout(()=>{goTo('#radar');const c=city('chennai');if(c)c.classList.add('hot');toast('<span class="ic-sm">'+ICONS.radio+'</span> New outbreak · Chennai','Refund/KYC wave forming',true);bumpOutbreak('chennai',61);},3200);
   setTimeout(()=>{['bengaluru','hyderabad','mumbai'].forEach((n,i)=>setTimeout(()=>{const c=city(n);if(c){c.classList.remove('hot');c.classList.add('safe');}toast('<span class="ic-sm">'+ICONS.shield+'</span> '+n[0].toUpperCase()+n.slice(1)+' immunized','Nearby users warned before contact');},i*650));},5000);
   setTimeout(()=>{goTo('#immune');},6800);
-  setTimeout(()=>{goTo('#impact');bumpCounter(document.getElementById('c-people'),8421);bumpCounter(document.getElementById('c-money'),32000000);bumpCounter(document.getElementById('c-reports'),1);},8600);
+  setTimeout(()=>{goTo('#impact');},8600);
   setTimeout(()=>{goTo('#arch');const a=document.getElementById('archflow');a.classList.add('flowing');setTimeout(()=>a.classList.remove('flowing'),2200);},10600);
   setTimeout(()=>{showCinema();demoRunning=false;},12800);
 }
 function showCinema(){document.getElementById('cinema-h').innerHTML='1 victim reported.<br><span class="grad">8,421 people protected.</span>';document.getElementById('cinema-p').textContent='That is the SafePay Guard immune system — one antibody, an entire wave stopped.';document.getElementById('cinema').style.display='grid';}
 function closeCinema(){document.getElementById('cinema').style.display='none';}
 
-/* ================= LIVE SCAM PULSE ================= */
-(function(){
-  const a=document.getElementById('p-active'),w=document.getElementById('p-waves'),pr=document.getElementById('p-prot');
-  if(!a)return;
-  pr.textContent=(+pr.textContent).toLocaleString('en-IN');
-  if(RM)return;
-  setInterval(()=>{let v=+a.textContent.replace(/,/g,'')+((Math.random()<.5?1:-1)*(Math.random()<.3?2:1));if(v<150)v=150;if(v>224)v=224;a.textContent=v;},2200);
-  setInterval(()=>{pr.textContent=(+pr.textContent.replace(/,/g,'')+Math.floor(Math.random()*7+1)).toLocaleString('en-IN');},1600);
-  setInterval(()=>{if(Math.random()<.4)w.textContent=+w.textContent+1;},5200);
-})();
+/* ================= LIVE SCAM PULSE =================
+   Filled from Firestore by refreshStats() (see the live numbers block below). */
 
 /* ================= TIME MACHINE ================= */
 let tmDone=false;
@@ -545,10 +537,25 @@ function renderBriefing(){
 }
 renderBriefing();
 
-/* ================= DEMO AUTH + ROBOT CHECK ================= */
-let authMode='signin',robot=false,currentUser=null,pfpData=null,userPfp=null;
-function loadPfp(e){const f=e.target.files&&e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{pfpData=rd.result;const pv=document.getElementById('pfpPrev');pv.textContent='';pv.style.backgroundImage='url('+pfpData+')';};rd.readAsDataURL(f);}
-function openAuth(){if(currentUser)return;document.getElementById('authwrap').classList.add('open');}
+/* ================= ACCOUNTS (Firebase Auth - real sign-in) ================= */
+let authMode='signin',currentUser=null,pfpData=null,userPfp=null,userProfile=null,authBusy=false;
+function spBackend(){return !!(window.SafePayBackend&&SafePayBackend.ready());}
+/* firebase.js is an ES module and loads after this file; run fn once it is ready. */
+function spgOnReady(fn){if(spBackend())fn();else window.addEventListener('spg-backend-ready',fn,{once:true});}
+/* Shrink the chosen photo to a small 128px JPEG so it fits in the private profile. */
+function loadPfp(e){
+  const f=e.target.files&&e.target.files[0];if(!f)return;
+  if(!/^image\/(jpeg|png|webp)$/.test(f.type)){toast('Photo not added','Use a JPG, PNG or WebP image.',true);return;}
+  const rd=new FileReader();
+  rd.onload=()=>{const img=new Image();img.onload=()=>{
+    const c=document.createElement('canvas'),S=128,sc=Math.max(S/img.width,S/img.height);c.width=c.height=S;
+    const g=c.getContext('2d');g.drawImage(img,(S-img.width*sc)/2,(S-img.height*sc)/2,img.width*sc,img.height*sc);
+    pfpData=c.toDataURL('image/jpeg',0.82);
+    const pv=document.getElementById('pfpPrev');pv.textContent='';pv.style.backgroundImage='url('+pfpData+')';
+  };img.src=rd.result;};
+  rd.readAsDataURL(f);
+}
+function openAuth(){if(currentUser){openAccount();return;}document.getElementById('authwrap').classList.add('open');}
 function closeAuth(){document.getElementById('authwrap').classList.remove('open');}
 function setAuthMode(m){
   authMode=m;
@@ -559,35 +566,126 @@ function setAuthMode(m){
   document.getElementById('authSwitch').innerHTML=m==='signup'?tt('auth_switch_signup'):tt('auth_switch_signin');
   document.getElementById('authErr').textContent='';
 }
-function toggleRobot(){robot=!robot;document.getElementById('robotBox').classList.toggle('checked',robot);document.getElementById('authErr').textContent='';}
+function setAuthBusy(on){authBusy=on;['authGo','authGoogle'].forEach(id=>{const b=document.getElementById(id);if(b)b.disabled=on;});}
+function afterAuth(isNew){
+  closeAuth();refreshUser();
+  const u=SafePayBackend.currentUser();
+  if(isNew&&u&&!u.emailVerified)toast('<span class="ic-sm">'+ICONS.shield+'</span> Check your inbox','We sent a link to '+escapeHtml(u.email||'your email')+'. Verify it to post reports.');
+  else toast('<span class="ic-sm">'+ICONS.shield+'</span> Signed in','You\u2019re now protected.');
+  askProtection();
+}
 function submitAuth(){
+  if(authBusy)return;
   const email=document.getElementById('authEmail').value.trim(),pass=document.getElementById('authPass').value,err=document.getElementById('authErr');
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){err.textContent='Please enter a valid email address.';return;}
   if(pass.length<6){err.textContent='Password must be at least 6 characters.';return;}
-  let displayName=email,uname='',phone='';
+  let uname='',phone='',city='other';
   if(authMode==='signup'){
     uname=document.getElementById('authName').value.trim();
-    if(uname.length<3){err.textContent='Please choose a username (3+ characters).';return;}
+    if(!/^[A-Za-z0-9_.]{3,24}$/.test(uname)){err.textContent='Username: 3 to 24 letters, numbers, _ or .';return;}
     phone=document.getElementById('authPhone').value.replace(/[\s-]/g,'');
-    if(!/^(\+?91)?[6-9]\d{9}$/.test(phone)){err.textContent='Please enter a valid 10-digit mobile number.';return;}
-    displayName=uname;userPfp=pfpData;
-  }else{userPfp=null;}
-  if(!robot){err.textContent='Please confirm you are not a robot.';return;}
-  function done(name){currentUser=name;closeAuth();renderUser();toast('<span class="ic-sm">'+ICONS.shield+'</span> '+(authMode==='signup'?'Welcome, '+escapeHtml(name):'Signed in'),'You\u2019re now protected.');askProtection();}
-  if(window.SafePayBackend && SafePayBackend.ready()){
-    err.textContent='Please wait\u2026';
-    const op=authMode==='signup'?SafePayBackend.signUp(email,pass,{username:uname,phone:phone}):SafePayBackend.signIn(email,pass);
-    op.then(function(){err.textContent='';done(displayName);}).catch(function(e){err.textContent=(e&&e.message)?e.message.replace('Firebase: ',''):'Sign-in failed.';});
-    return;
+    if(phone&&!/^(\+91)?[6-9]\d{9}$/.test(phone)){err.textContent='Please enter a valid 10-digit mobile number, or leave it empty.';return;}
+    const cs=document.getElementById('authCity');city=cs?cs.value:'other';
   }
-  done(displayName);
+  if(!spBackend()){err.textContent='Accounts are offline right now. Please try again later.';return;}
+  err.textContent='Please wait\u2026';setAuthBusy(true);
+  const op=authMode==='signup'?SafePayBackend.signUp(email,pass,{username:uname,phone:phone,city:city,photo:pfpData||''}):SafePayBackend.signIn(email,pass);
+  op.then(function(){err.textContent='';afterAuth(authMode==='signup');})
+    .catch(function(e){err.textContent=SafePayBackend.niceError(e);})
+    .then(function(){setAuthBusy(false);});
+}
+function googleAuth(){
+  if(authBusy)return;const err=document.getElementById('authErr');
+  if(!spBackend()){err.textContent='Accounts are offline right now. Please try again later.';return;}
+  err.textContent='';setAuthBusy(true);
+  SafePayBackend.google().then(function(){afterAuth(false);})
+    .catch(function(e){err.textContent=SafePayBackend.niceError(e);})
+    .then(function(){setAuthBusy(false);});
+}
+async function refreshUser(){
+  const u=spBackend()?SafePayBackend.currentUser():null;
+  if(!u){currentUser=null;userProfile=null;userPfp=null;renderSignedOut();return;}
+  try{userProfile=await SafePayBackend.getProfile();}catch(e){userProfile=null;}
+  currentUser=(userProfile&&userProfile.username)||u.displayName||(u.email||'user').split('@')[0];
+  userPfp=(userProfile&&userProfile.photo)||u.photoURL||null;
+  renderUser();
 }
 function renderUser(){
-  const initial=(currentUser[0]||'U').toUpperCase();
-  const av=userPfp?'<div class="av" style="background-image:url('+userPfp+');background-size:cover;background-position:center"></div>':'<div class="av">'+initial+'</div>';
-  document.getElementById('authArea').innerHTML='<div class="user-chip">'+av+'<span class="em">'+escapeHtml(currentUser)+'</span><span class="so" onclick="signOut()">Sign out</span></div>';
+  const area=document.getElementById('authArea');area.textContent='';
+  const chip=document.createElement('div');chip.className='user-chip';chip.style.cursor='pointer';chip.title='My account';chip.onclick=openAccount;
+  const av=document.createElement('div');av.className='av';
+  if(userPfp&&/^(data:image\/|https:\/\/)/.test(userPfp)){av.style.backgroundImage='url("'+userPfp.replace(/"/g,'%22')+'")';av.style.backgroundSize='cover';av.style.backgroundPosition='center';}
+  else av.textContent=(currentUser[0]||'U').toUpperCase();
+  const em=document.createElement('span');em.className='em';em.textContent=currentUser;
+  const u=SafePayBackend.currentUser();
+  if(u&&!u.emailVerified){const w=document.createElement('span');w.textContent=' \u2022 verify email';w.style.color='var(--warn)';w.style.fontSize='11px';em.appendChild(w);}
+  const so=document.createElement('span');so.className='so';so.textContent='Sign out';so.onclick=function(ev){ev.stopPropagation();signOut();};
+  chip.append(av,em,so);area.appendChild(chip);
 }
-function signOut(){try{if(window.SafePayBackend&&SafePayBackend.ready())SafePayBackend.logout();}catch(e){}currentUser=null;userPfp=null;pfpData=null;robot=false;const pb=document.getElementById('robotBox');if(pb)pb.classList.remove('checked');document.getElementById('authArea').innerHTML='<button class="signin magnetic" onclick="openAuth()">Sign in</button>';}
+function renderSignedOut(){document.getElementById('authArea').innerHTML='<button class="signin magnetic" onclick="openAuth()">Sign in</button>';}
+function signOut(){try{if(spBackend())SafePayBackend.logout();}catch(e){}currentUser=null;userPfp=null;pfpData=null;userProfile=null;renderSignedOut();closeAccount();}
+spgOnReady(function(){SafePayBackend.onAuth(function(){refreshUser();});});
+
+/* ---------- My account: verification, city, my reports, delete ---------- */
+function closeAccount(){const w=document.getElementById('acctwrap');if(w)w.classList.remove('open');}
+async function openAccount(){
+  const u=spBackend()&&SafePayBackend.currentUser();if(!u){openAuth();return;}
+  let w=document.getElementById('acctwrap');
+  if(!w){w=document.createElement('div');w.id='acctwrap';w.onclick=function(e){if(e.target===w)closeAccount();};document.body.appendChild(w);}
+  const cityOpts=SafePayBackend.cities.map(c=>'<option value="'+c+'"'+((userProfile&&userProfile.city)===c?' selected':'')+'>'+c[0].toUpperCase()+c.slice(1)+'</option>').join('');
+  w.innerHTML='<div class="auth glass acct"><span class="x" onclick="closeAccount()">\u00d7</span>'+
+    '<h3>My account</h3><p class="sub" id="acctWho"></p>'+
+    '<div id="acctVerify"></div>'+
+    '<label>City shown on the scam radar</label><div class="sp-row"><select id="acctCity">'+cityOpts+'</select><button class="mini go" onclick="saveCity()">Save</button></div>'+
+    '<label>My reports</label><div id="acctReports" class="acct-list">Loading\u2026</div>'+
+    '<div class="prow" style="margin-top:18px"><button class="btn ghost" onclick="signOut()">Sign out</button><button class="btn ghost danger" onclick="deleteMyAccount()">Delete account</button></div>'+
+    '<div class="demo">Your profile is private to you. Reports are public but redacted. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div></div>';
+  document.getElementById('acctWho').textContent=(currentUser||'')+' \u00b7 '+(u.email||'');
+  const v=document.getElementById('acctVerify');
+  if(!u.emailVerified){v.innerHTML='<div class="acct-warn">Verify your email to post reports. <a onclick="resendVerify()">Resend link</a> \u00b7 <a onclick="recheckVerify()">I\u2019ve verified</a></div>';}
+  w.classList.add('open');
+  loadMyReports();
+}
+async function loadMyReports(){
+  const box=document.getElementById('acctReports');if(!box)return;
+  try{
+    const list=await SafePayBackend.myReports();
+    if(!list.length){box.textContent='No reports yet. Paste a message in Scam DNA and tap Report to community.';return;}
+    box.textContent='';
+    list.forEach(r=>{const row=document.createElement('div');row.className='acct-item';
+      const t=document.createElement('div');const when=r.createdAt&&r.createdAt.toDate?r.createdAt.toDate().toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+      t.innerHTML='<b></b><small></small>';t.querySelector('b').textContent=r.type+' \u00b7 '+r.city;t.querySelector('small').textContent=when+' \u00b7 risk '+r.risk;
+      const d=document.createElement('button');d.className='mini';d.textContent='Delete';d.onclick=async()=>{try{await SafePayBackend.deleteReport(r.id);row.remove();refreshStats();}catch(e){toast('Could not delete',SafePayBackend.niceError(e),true);}};
+      row.append(t,d);box.appendChild(row);});
+  }catch(e){box.textContent=SafePayBackend.niceError(e);}
+}
+let _lastResend=0;
+async function resendVerify(){if(Date.now()-_lastResend<60000){toast('Link already sent','Please wait a minute before asking again.');return;}_lastResend=Date.now();try{await SafePayBackend.resendVerify();toast('<span class="ic-sm">'+ICONS.check+'</span> Link sent','Check your inbox and spam folder.');}catch(e){toast('Could not send',SafePayBackend.niceError(e),true);}}
+async function recheckVerify(){try{const u=await SafePayBackend.reloadUser();if(u&&u.emailVerified){toast('<span class="ic-sm">'+ICONS.check+'</span> Email verified','You can post reports now.');renderUser();openAccount();}else toast('Not verified yet','Open the link in the email first.',true);}catch(e){toast('Could not check',SafePayBackend.niceError(e),true);}}
+async function saveCity(){try{await SafePayBackend.updateProfile({city:document.getElementById('acctCity').value});userProfile=await SafePayBackend.getProfile();toast('<span class="ic-sm">'+ICONS.check+'</span> Saved','Your reports will show on that city.');}catch(e){toast('Could not save',SafePayBackend.niceError(e),true);}}
+async function deleteMyAccount(){
+  if(!confirm('Delete your SafePay Guard account, profile and all your reports? This cannot be undone.'))return;
+  try{await SafePayBackend.deleteAccount();closeAccount();toast('Account deleted','Your profile and reports are gone.');refreshStats();}
+  catch(e){toast('Could not delete',SafePayBackend.niceError(e),true);}
+}
+
+/* ---------- Report the analysed message to the community radar ---------- */
+let _lastReported='';
+async function reportToCommunity(){
+  if(!lastMsg){toast('Nothing to report yet','Paste a message and tap Sequence it first.');return;}
+  if(!spBackend()){toast('Offline','Reporting is not available right now.',true);return;}
+  const u=SafePayBackend.currentUser();
+  if(!u){toast('Sign in to report','Reports come from real accounts so the radar stays trustworthy.');openAuth();return;}
+  if(!u.emailVerified){toast('Verify your email first','Open the link we sent, then tap \u201cI\u2019ve verified\u201d in My account.',true);openAccount();return;}
+  if(!lastScam){toast('This looks safe','Only messages flagged as scams go to the radar.');return;}
+  if(_lastReported===lastMsg){toast('Already reported','Thanks, this message is on the radar.');return;}
+  try{
+    await SafePayBackend.reportScam({type:lastType,risk:lastRisk,message:lastMsg,city:(userProfile&&userProfile.city)||'other'});
+    _lastReported=lastMsg;
+    toast('<span class="ic-sm">'+ICONS.radio+'</span> Added to the live radar','Personal details were removed before sending.');
+    refreshStats();
+  }catch(e){toast('Report not sent',SafePayBackend.niceError(e),true);}
+}
 
 /* ================= SHARE / ALERT FAMILY & FRIENDS ================= */
 function openShare(){
@@ -643,8 +741,7 @@ function openGov(){
   if(desc&&!desc.value&&lastMsg)desc.value='I received the following suspicious message and believe it is a '+(lastType?lastType.toLowerCase():'financial fraud')+' attempt:\n"'+lastMsg+'"';
   buildComplaint(); // draft immediately so there is always a ready-to-file letter
   document.getElementById('govwrap').classList.add('open');
-  try{if(window.SafePayBackend&&SafePayBackend.ready())SafePayBackend.reportScam({type:lastType,risk:lastRisk,message:lastMsg,city:'Chennai'});}catch(e){}
-  try{toast('<span class="ic-sm">'+ICONS.radio+'</span> Routed to the network','Nearby users warned + complaint ready for cybercrime.gov.in / 1930.');}catch(e){}
+  try{toast('<span class="ic-sm">'+ICONS.radio+'</span> Complaint ready','File it at cybercrime.gov.in or call 1930. Tap Report to community in Scam DNA to warn others.');}catch(e){}
 }
 /* Assemble a professional, portal-ready complaint from the form fields (+ any analysis). */
 function buildComplaint(){
@@ -699,56 +796,76 @@ function buildComplaint(){
 function closeGov(){document.getElementById('govwrap').classList.remove('open');}
 function copyGov(){const t=document.getElementById('gov-text');t.select();try{navigator.clipboard.writeText(t.value);}catch(e){try{document.execCommand('copy');}catch(e2){}}toast('<span class="ic-sm">'+ICONS.check+'</span> Copied','Paste it into the portal complaint box.');}
 
-/* ================= PROTECTION SHIELD (demo) ================= */
-let shieldOn=false,protectAsked=false,blockedCount=0,feedTimer=null;
-const BLOCKLIST=new Set(['9876543210','8123456789','7000012345','1800123456','9911002200','VMKYCUPD','AXSBIKYC','TXREFUND','BPLOTTRY']);
-const FEED_SAMPLES=[
-  {who:'+91 98\u2022\u2022\u2022 \u2022\u2022210',t:'SMS',rz:'Fake KYC / phishing link'},
-  {who:'VM-KYCUPD',t:'SMS',rz:'Fake bank sender ID'},
-  {who:'+91 90\u2022\u2022\u2022 \u2022\u2022774',t:'Call',rz:'Reported: lottery scam'},
-  {who:'+91 87\u2022\u2022\u2022 \u2022\u2022019',t:'SMS',rz:'Fake refund collect-request'},
-  {who:'140-series',t:'Call',rz:'Spam telemarketing (TRAI)'},
-  {who:'AX-SBIKYC',t:'SMS',rz:'Fake KYC expiry alert'},
-  {who:'+91 70\u2022\u2022\u2022 \u2022\u2022345',t:'Call',rz:'Reported: digital arrest'},
-  {who:'BP-LOTTRY',t:'SMS',rz:'Prize/lottery bait'}
-];
-function askProtection(){if(protectAsked)return;protectAsked=true;setTimeout(()=>document.getElementById('permwrap').classList.add('open'),650);}
-function declineProtect(){document.getElementById('permwrap').classList.remove('open');toast('<span class="ic-sm">'+ICONS.shield+'</span> Protection off','Enable it anytime after signing in.');}
+/* ================= COMMUNITY SCAM-NUMBER CHECKER (live) ================= */
+let shieldOn=false,protectAsked=false,feedStarted=false;
+function askProtection(){if(protectAsked||shieldOn)return;protectAsked=true;setTimeout(()=>document.getElementById('permwrap').classList.add('open'),650);}
+function declineProtect(){document.getElementById('permwrap').classList.remove('open');toast('<span class="ic-sm">'+ICONS.shield+'</span> Checker closed','Open it anytime from the button at the bottom.');showShieldFab();}
+function showShieldFab(){const f=document.getElementById('shieldFab');if(f)f.classList.add('on');shieldOn=true;}
 function enableProtect(){
   document.getElementById('permwrap').classList.remove('open');
-  shieldOn=true;document.getElementById('shieldFab').classList.add('on');
-  toast('<span class="ic-sm">'+ICONS.shield+'</span> Protection enabled','Screening calls &amp; SMS against '+BLOCKLIST.size+'+ known scams.');
-  startFeed();document.getElementById('shieldPanel').classList.add('open');
-}
-function addBlocked(who,rz,isCall){
-  const feed=document.getElementById('sp-feed');if(!feed)return;
-  const el=document.createElement('div');el.className='sp-item'+(isCall?' call':'');
-  el.innerHTML='<div><div class="who">'+who+'</div><div class="rz">'+rz+'</div></div><span class="bk">BLOCKED</span>';
-  feed.insertBefore(el,feed.firstChild);
-  while(feed.children.length>18)feed.removeChild(feed.lastChild);
-  blockedCount++;document.getElementById('sp-count').textContent=blockedCount.toLocaleString('en-IN');
+  showShieldFab();startFeed();document.getElementById('shieldPanel').classList.add('open');
 }
 function startFeed(){
-  let i=0;const tick=()=>{const it=FEED_SAMPLES[i%FEED_SAMPLES.length];i++;addBlocked(it.who,it.rz,it.t==='Call');};
-  for(let k=0;k<4;k++)tick();
-  if(!RM&&!feedTimer)feedTimer=setInterval(tick,4200);
+  if(feedStarted||!spBackend())return;feedStarted=true;
+  SafePayBackend.listenNumbers(function(list){
+    const feed=document.getElementById('sp-feed');if(!feed)return;feed.textContent='';
+    if(!list.length){feed.innerHTML='<div class="sp-item"><div><div class="rz">No numbers reported yet. Be the first.</div></div></div>';return;}
+    list.forEach(it=>{const el=document.createElement('div');el.className='sp-item';
+      const known=it.count>=SafePayBackend.knownAt;
+      el.innerHTML='<div><div class="who"></div><div class="rz"></div></div><span class="bk"></span>';
+      el.querySelector('.who').textContent=it.masked;
+      el.querySelector('.rz').textContent=(SafePayBackend.reasons[it.reason]||'Scam')+' \u00b7 '+it.count+(it.count===1?' report':' reports');
+      el.querySelector('.bk').textContent=known?'KNOWN SCAM':'REPORTED';
+      if(!known)el.querySelector('.bk').style.background='var(--warn)';
+      feed.appendChild(el);});
+  });
 }
-function toggleShield(){if(!shieldOn)return;document.getElementById('shieldPanel').classList.toggle('open');}
+function toggleShield(){if(!shieldOn)return;startFeed();document.getElementById('shieldPanel').classList.toggle('open');}
 function normNum(x){return x.replace(/[^0-9a-z]/gi,'').toUpperCase();}
-function checkNumber(){
+async function checkNumber(){
   const v=document.getElementById('sp-check').value.trim(),out=document.getElementById('sp-verdict');if(!v){out.textContent='';return;}
-  const n=normNum(v);let hit=false;BLOCKLIST.forEach(b=>{if(normNum(b)===n)hit=true;});
-  const risky=/(KYC|REFUND|LOTTR|PRIZE|LOAN|WIN|OTP|VERIFY)/.test(n);
-  if(hit)out.innerHTML='<span style="color:var(--danger)"><b>Known scam - blocked.</b> This is on the community blocklist.</span>';
+  const n=normNum(v),risky=/(KYC|REFUND|LOTTR|PRIZE|LOAN|WIN|OTP|VERIFY)/.test(n);
+  let hit=null;out.textContent='Checking\u2026';
+  try{if(spBackend())hit=await SafePayBackend.checkNumber(v);}catch(e){}
+  if(hit&&hit.count>=SafePayBackend.knownAt)out.innerHTML='<span style="color:var(--danger)"><b>Known scam.</b> '+hit.count+' people reported this. Don\u2019t answer or pay.</span>';
+  else if(hit&&hit.count>0)out.innerHTML='<span style="color:var(--warn)"><b>Reported '+hit.count+(hit.count===1?' time':' times')+'.</b> Not confirmed yet, so be careful.</span>';
   else if(risky)out.innerHTML='<span style="color:var(--warn)"><b>Risky.</b> This looks like a scam sender pattern - do not act on it.</span>';
-  else out.innerHTML='<span style="color:var(--green)">Not on the blocklist yet. Stay cautious - never share OTP/PIN.</span>';
+  else out.innerHTML='<span style="color:var(--green)">Not on the community list. Stay cautious - never share OTP/PIN.</span>';
 }
-function reportNumber(){
+async function reportNumber(){
   const inp=document.getElementById('sp-report'),v=inp.value.trim();if(!v)return;
-  BLOCKLIST.add(normNum(v));inp.value='';
-  addBlocked(escapeHtml(v),'You reported this - now blocked for everyone',false);
-  toast('<span class="ic-sm">'+ICONS.check+'</span> Reported','Added to the blocklist - your community is now protected.');
+  const rs=document.getElementById('sp-reason'),reason=rs?rs.value:'other';
+  const u=spBackend()&&SafePayBackend.currentUser();
+  if(!u){toast('Sign in to report','Reports come from real accounts so no one can flood the list.');openAuth();return;}
+  try{
+    const r=await SafePayBackend.reportNumber(v,reason);inp.value='';
+    toast('<span class="ic-sm">'+ICONS.check+'</span> Reported '+escapeHtml(r.masked),r.count>=SafePayBackend.knownAt?'Now marked as a known scam for everyone.':'It shows as known scam once '+SafePayBackend.knownAt+' people report it.');
+    refreshStats();
+  }catch(e){
+    if(e&&e.code==='spg/verify'){toast('Verify your email first','Open the link we sent, then tap \u201cI\u2019ve verified\u201d in My account.',true);openAccount();return;}
+    toast('Not reported',SafePayBackend.niceError(e),true);
+  }
 }
+
+/* ================= LIVE NUMBERS (pulse, radar, impact) from Firestore ================= */
+function setLive(el,n){if(!el)return;el.dataset.count=n;el.dataset.cur=n;if(el.dataset.done||el.closest('#pulse'))el.textContent=(+n).toLocaleString('en-IN');}
+let _statsBusy=false;
+async function refreshStats(){
+  if(!spBackend()||_statsBusy)return;_statsBusy=true;
+  try{
+    const s=await SafePayBackend.stats(),$=id=>document.getElementById(id);
+    setLive($('p-active'),s.today);setLive($('p-waves'),s.citiesToday);setLive($('p-prot'),s.numbers);
+    const week=Object.values(s.perCity).reduce((a,b)=>a+b,0);
+    const citiesWeek=Object.keys(s.perCity).filter(c=>c!=='other'&&s.perCity[c]>0).length;
+    setLive($('c-people'),s.total);setLive($('c-money'),week);setLive($('c-reports'),s.numbers);
+    setLive($('c-cities'),citiesWeek);setLive($('c-known'),s.known||0);
+    const sc=$('sp-count');if(sc)sc.textContent=s.numbers.toLocaleString('en-IN');
+    document.querySelectorAll('#outbreak .cnt[data-c]').forEach(el=>{el.textContent=(s.perCity[el.dataset.c]||0).toLocaleString('en-IN');});
+    document.querySelectorAll('#map .city[data-city]').forEach(el=>{el.classList.toggle('hot',(s.perCity[el.dataset.city]||0)>0);});
+  }catch(e){console.warn('[SafePay] stats',e);}
+  _statsBusy=false;
+}
+spgOnReady(function(){refreshStats();setInterval(function(){if(!document.hidden)refreshStats();},60000);});
 
 /* ================= ENTER THE SCAM ================= */
 const JOURNEY=[
@@ -787,7 +904,7 @@ window.addEventListener('load',()=>setTimeout(()=>{try{analyze();}catch(e){}},60
 setTimeout(()=>document.querySelectorAll('.kick').forEach(el=>{el.style.opacity='1';el.style.transform='none';}),2900);
 
 /* ================= LIVE COMMUNITY COUNTER (Firebase) ================= */
-try{if(window.SafePayBackend&&SafePayBackend.ready()){SafePayBackend.listenReportCount(function(n){var el=document.getElementById('c-reports');if(el){el.dataset.done=1;el.textContent=(n).toLocaleString('en-IN');}});}}catch(e){}
+/* (live counters now come from refreshStats) */
 
 
 /* ================= LANGUAGE / VOICE / FAMILY ================= */
@@ -805,7 +922,7 @@ const I18N={
   ctaDemo:"Run live demo", ctaRadar:"Watch live radar",
   stat_users:"UPI users covered", stat_cases:"scam cases / year", stat_alert:"alert propagation",
   scroll:"SCROLL",
-  pulse_live:"Live · right now", pulse_active:"Active scams right now", pulse_waves:"New waves today", pulse_prot:"People protected today",
+  pulse_live:"Live · right now", radar_note:"Community reports, last 7 days", auth_google:"Continue with Google", auth_or:"or use email", auth_city:"Your city (for the scam radar)", dna_report:"Report to community", tm_note:"Illustrative replay, not live data", sim_note:"Cinematic demo, the numbers in it are a story", pulse_active:"Reports in the last 24 hours", pulse_waves:"Cities reporting today", pulse_prot:"Scam numbers flagged",
   threat_label:"01 — THE THREAT",
   threat_huge:'A scam never hits <span class="grad">just one person.</span> It moves in <span style="color:var(--danger)">waves.</span>',
   threat_lead:"One script is blasted to thousands over days. Because half of victims never report, the wave rolls on — unseen, unstopped.",
@@ -873,7 +990,7 @@ const I18N={
   brief_lead:"A fresh brief every day — the latest fraud tactics, data, and advisories, curated so you stay one step ahead.",
   impact_eyebrow:"Impact dashboard",
   impact_big:'Every report makes<br>the network <span class="grad">stronger.</span>',
-  imp_people:"People protected today", imp_money:"Money saved today", imp_anti:"Antibodies generated", imp_cities:"Cities covered", imp_waves:"Waves stopped early",
+  imp_people:"Community reports (all time)", imp_money:"Reports this week", imp_anti:"Scam numbers flagged", imp_cities:"Cities reporting this week", imp_waves:"Numbers confirmed by 3+ people",
   arch_eyebrow:"Under the hood",
   arch_big:'A buildable stack.<br>Data flows in <span class="gradb">seconds.</span>',
   arch_lead:"No black-box ML. A report enters the DNA engine, gets scored, matched to a location, and pushed back to nearby users — a lightweight, hackathon-ready pipeline.",
@@ -900,15 +1017,15 @@ const I18N={
   auth_switch_signin:'New here? <a onclick="setAuthMode(\'signup\')">Create an account</a>',
   auth_switch_signup:'Already have an account? <a onclick="setAuthMode(\'signin\')">Sign in</a>',
   auth_email:"Email address", auth_password:"Password", auth_robot:"I'm not a robot", auth_remember:"Remember me", auth_forgot:"Forgot password?",
-  auth_secured:"Secured by Firebase · your password is encrypted",
+  auth_secured:"Secured by Firebase Auth · we never see or store your password",
   auth_pfp:"Profile picture", auth_upload:"Upload photo", auth_username:"Username", auth_mobile:"Mobile number",
-  perm_title:"Turn on Protection?",
-  perm_body:'Allow SafePay Guard to <b>screen your incoming calls &amp; SMS</b> and automatically block known scam numbers and fake messages, using the community immune network.',
-  perm_no:"Not now", perm_yes:"Allow protection",
-  perm_demo:"Prototype - real-time call/SMS blocking runs in the SafePay Guard mobile app with your device permission.",
-  shield_on:"Protection ON", shield_title:"Protection Shield", shield_sub:"Screening calls & SMS", shield_blocked:"threats blocked today",
-  shield_check_ph:"Check a number or sender ID", shield_report_ph:"Report a scam number to block", shield_check:"Check", shield_report:"Report",
-  shield_demo:"Demo blocklist - grows as the community reports. Real blocking needs the mobile app + OS permission.",
+  perm_title:"Open the scam number checker?",
+  perm_body:"See the <b>latest scam numbers reported by the community</b>, check any number or sender ID before you answer, and report new ones.",
+  perm_no:"Not now", perm_yes:"Open checker",
+  perm_demo:"A website can't read your calls or SMS. Automatic blocking needs a mobile app.",
+  shield_on:"Scam checker", shield_title:"Community blocklist", shield_sub:"Live from community reports", shield_blocked:"numbers flagged by the community",
+  shield_check_ph:"Check a number or sender ID", shield_report_ph:"Report a scam number or sender ID", shield_check:"Check", shield_report:"Report",
+  shield_demo:"Numbers are stored hashed and shown masked. A number shows as a known scam only after 3 different people report it.",
   gov_title:"File with Cyber Crime",
   gov_sub:"Fill in what you know — we'll assemble a ready-to-file complaint for the National Cyber Crime Reporting Portal. Nothing is submitted without you.",
   gov_f_amount:"Amount lost (₹)", gov_f_date:"Date & time of fraud", gov_f_bank:"Your bank / wallet",
@@ -935,7 +1052,7 @@ const I18N={
   ctaDemo:"लाइव डेमो चलाएँ", ctaRadar:"लाइव रडार देखें",
   stat_users:"कवर किए गए UPI उपयोगकर्ता", stat_cases:"स्कैम मामले / वर्ष", stat_alert:"अलर्ट प्रसार",
   scroll:"स्क्रॉल",
-  pulse_live:"लाइव · अभी", pulse_active:"अभी सक्रिय स्कैम", pulse_waves:"आज नई लहरें", pulse_prot:"आज सुरक्षित लोग",
+  pulse_live:"लाइव · अभी", radar_note:"सामुदायिक रिपोर्ट, पिछले 7 दिन", auth_google:"Google से जारी रखें", auth_or:"या ईमेल से", auth_city:"आपका शहर (स्कैम रडार के लिए)", dna_report:"समुदाय को रिपोर्ट करें", tm_note:"उदाहरण रीप्ले, लाइव डेटा नहीं", sim_note:"सिनेमैटिक डेमो, इसके आंकड़े एक कहानी हैं", pulse_active:"पिछले 24 घंटों की रिपोर्ट", pulse_waves:"आज रिपोर्ट करने वाले शहर", pulse_prot:"चिह्नित स्कैम नंबर",
   threat_label:"01 — खतरा",
   threat_huge:'धोखाधड़ी कभी <span class="grad">सिर्फ़ एक व्यक्ति</span> को नहीं मारती। यह <span style="color:var(--danger)">लहरों</span> में फैलती है।',
   threat_lead:"एक ही स्क्रिप्ट कई दिनों में हज़ारों को भेजी जाती है। चूँकि आधे पीड़ित कभी रिपोर्ट नहीं करते, लहर बिना रुके, बिना दिखे चलती रहती है।",
@@ -1003,7 +1120,7 @@ const I18N={
   brief_lead:"हर दिन एक नई ब्रीफ — नवीनतम धोखाधड़ी रणनीति, डेटा और सलाह, ताकि आप एक कदम आगे रहें।",
   impact_eyebrow:"प्रभाव डैशबोर्ड",
   impact_big:'हर रिपोर्ट नेटवर्क को<br><span class="grad">और मज़बूत</span> बनाती है।',
-  imp_people:"आज सुरक्षित लोग", imp_money:"आज बचाया गया पैसा", imp_anti:"बनी एंटीबॉडी", imp_cities:"कवर किए गए शहर", imp_waves:"जल्दी रुकी लहरें",
+  imp_people:"सामुदायिक रिपोर्ट (कुल)", imp_money:"इस हफ़्ते की रिपोर्ट", imp_anti:"चिह्नित स्कैम नंबर", imp_cities:"इस हफ़्ते रिपोर्ट करने वाले शहर", imp_waves:"3+ लोगों द्वारा पुष्ट नंबर",
   arch_eyebrow:"परदे के पीछे",
   arch_big:'एक बनाने योग्य स्टैक।<br>डेटा <span class="gradb">सेकंडों</span> में बहता है।',
   arch_lead:"कोई ब्लैक-बॉक्स ML नहीं। एक रिपोर्ट DNA इंजन में आती है, स्कोर होती है, स्थान से मिलान होता है, और पास के उपयोगकर्ताओं तक पहुँचती है — एक हल्की, हैकाथॉन-तैयार पाइपलाइन।",
@@ -1030,15 +1147,15 @@ const I18N={
   auth_switch_signin:'नए हैं? <a onclick="setAuthMode(\'signup\')">खाता बनाएँ</a>',
   auth_switch_signup:'पहले से खाता है? <a onclick="setAuthMode(\'signin\')">साइन इन</a>',
   auth_email:"ईमेल पता", auth_password:"पासवर्ड", auth_robot:"मैं रोबोट नहीं हूँ", auth_remember:"मुझे याद रखें", auth_forgot:"पासवर्ड भूल गए?",
-  auth_secured:"Firebase द्वारा सुरक्षित · आपका पासवर्ड एन्क्रिप्टेड है",
+  auth_secured:"Firebase Auth द्वारा सुरक्षित · हम आपका पासवर्ड न देखते हैं, न रखते हैं",
   auth_pfp:"प्रोफ़ाइल चित्र", auth_upload:"फ़ोटो अपलोड करें", auth_username:"उपयोगकर्ता नाम", auth_mobile:"मोबाइल नंबर",
-  perm_title:"सुरक्षा चालू करें?",
-  perm_body:'SafePay Guard को <b>आपकी इनकमिंग कॉल और SMS स्क्रीन</b> करने दें और सामुदायिक प्रतिरक्षा नेटवर्क का उपयोग करके ज्ञात स्कैम नंबरों और नकली संदेशों को स्वतः ब्लॉक करने दें।',
-  perm_no:"अभी नहीं", perm_yes:"सुरक्षा की अनुमति दें",
-  perm_demo:"प्रोटोटाइप - रियल-टाइम कॉल/SMS ब्लॉकिंग SafePay Guard मोबाइल ऐप में आपकी डिवाइस अनुमति के साथ चलती है।",
-  shield_on:"सुरक्षा चालू", shield_title:"सुरक्षा शील्ड", shield_sub:"कॉल और SMS स्क्रीनिंग", shield_blocked:"आज ब्लॉक किए गए खतरे",
-  shield_check_ph:"नंबर या सेंडर ID जाँचें", shield_report_ph:"ब्लॉक करने के लिए स्कैम नंबर रिपोर्ट करें", shield_check:"जाँचें", shield_report:"रिपोर्ट",
-  shield_demo:"डेमो ब्लॉकलिस्ट - समुदाय की रिपोर्ट से बढ़ती है। असली ब्लॉकिंग के लिए मोबाइल ऐप + OS अनुमति चाहिए।",
+  perm_title:"स्कैम नंबर चेकर खोलें?",
+  perm_body:"समुदाय द्वारा रिपोर्ट किए गए <b>नवीनतम स्कैम नंबर</b> देखें, जवाब देने से पहले कोई भी नंबर या सेंडर ID जाँचें, और नए नंबर रिपोर्ट करें।",
+  perm_no:"अभी नहीं", perm_yes:"चेकर खोलें",
+  perm_demo:"वेबसाइट आपकी कॉल या SMS नहीं पढ़ सकती। अपने-आप ब्लॉक करने के लिए मोबाइल ऐप चाहिए।",
+  shield_on:"स्कैम चेकर", shield_title:"सामुदायिक ब्लॉकलिस्ट", shield_sub:"सामुदायिक रिपोर्ट से लाइव", shield_blocked:"समुदाय द्वारा चिह्नित नंबर",
+  shield_check_ph:"नंबर या सेंडर ID जाँचें", shield_report_ph:"स्कैम नंबर या सेंडर ID रिपोर्ट करें", shield_check:"जाँचें", shield_report:"रिपोर्ट",
+  shield_demo:"नंबर हैश करके रखे जाते हैं और छिपाकर दिखाए जाते हैं। 3 अलग लोगों की रिपोर्ट के बाद ही नंबर ज्ञात स्कैम दिखता है।",
   gov_title:"साइबर क्राइम में शिकायत दर्ज करें",
   gov_sub:"जो आप जानते हैं वह भरें — हम राष्ट्रीय साइबर अपराध रिपोर्टिंग पोर्टल के लिए एक तैयार शिकायत बना देंगे। आपकी अनुमति के बिना कुछ भी सबमिट नहीं होता।",
   gov_f_amount:"गँवाई गई राशि (₹)", gov_f_date:"धोखाधड़ी की तारीख़ और समय", gov_f_bank:"आपका बैंक / वॉलेट",
@@ -1065,7 +1182,7 @@ const I18N={
   ctaDemo:"நேரலை டெமோவை இயக்கு", ctaRadar:"நேரலை ரேடாரைப் பார்",
   stat_users:"பாதுகாக்கப்படும் UPI பயனர்கள்", stat_cases:"மோசடி வழக்குகள் / ஆண்டு", stat_alert:"எச்சரிக்கை பரவல்",
   scroll:"ஸ்க்ரோல்",
-  pulse_live:"நேரலை · இப்போது", pulse_active:"இப்போது செயலில் உள்ள மோசடிகள்", pulse_waves:"இன்று புதிய அலைகள்", pulse_prot:"இன்று பாதுகாக்கப்பட்டோர்",
+  pulse_live:"நேரலை · இப்போது", radar_note:"சமூகப் புகார்கள், கடந்த 7 நாட்கள்", auth_google:"Google மூலம் தொடரவும்", auth_or:"அல்லது மின்னஞ்சல் மூலம்", auth_city:"உங்கள் நகரம் (மோசடி ரேடாருக்கு)", dna_report:"சமூகத்திற்குப் புகாரளி", tm_note:"எடுத்துக்காட்டு மறுஇயக்கம், நேரலைத் தரவு அல்ல", sim_note:"திரைப்பட டெமோ, இதிலுள்ள எண்கள் ஒரு கதை", pulse_active:"கடந்த 24 மணிநேர புகார்கள்", pulse_waves:"இன்று புகாரளித்த நகரங்கள்", pulse_prot:"குறிக்கப்பட்ட மோசடி எண்கள்",
   threat_label:"01 — அச்சுறுத்தல்",
   threat_huge:'மோசடி <span class="grad">ஒருவரை மட்டும்</span> தாக்குவதில்லை. அது <span style="color:var(--danger)">அலைகளாக</span> பரவுகிறது.',
   threat_lead:"ஒரே ஸ்கிரிப்ட் பல நாட்களில் ஆயிரக்கணக்கானோருக்கு அனுப்பப்படுகிறது. பாதிப் பாதிக்கப்பட்டோர் புகார் அளிப்பதில்லை என்பதால், அலை தடையின்றி, தெரியாமல் தொடர்கிறது.",
@@ -1133,7 +1250,7 @@ const I18N={
   brief_lead:"ஒவ்வொரு நாளும் புதிய அறிக்கை — சமீபத்திய மோசடி தந்திரங்கள், தரவு மற்றும் அறிவுரைகள், நீங்கள் ஒரு படி முன்னே இருக்க.",
   impact_eyebrow:"தாக்க டாஷ்போர்டு",
   impact_big:'ஒவ்வொரு புகாரும் நெட்வொர்க்கை<br><span class="grad">வலிமையாக்குகிறது.</span>',
-  imp_people:"இன்று பாதுகாக்கப்பட்டோர்", imp_money:"இன்று சேமிக்கப்பட்ட பணம்", imp_anti:"உருவாக்கப்பட்ட ஆன்டிபாடிகள்", imp_cities:"பாதுகாக்கப்பட்ட நகரங்கள்", imp_waves:"முன்கூட்டியே தடுக்கப்பட்ட அலைகள்",
+  imp_people:"சமூகப் புகார்கள் (மொத்தம்)", imp_money:"இந்த வாரப் புகார்கள்", imp_anti:"குறிக்கப்பட்ட மோசடி எண்கள்", imp_cities:"இந்த வாரம் புகாரளித்த நகரங்கள்", imp_waves:"3+ பேர் உறுதிசெய்த எண்கள்",
   arch_eyebrow:"திரைக்குப் பின்னால்",
   arch_big:'உருவாக்கக்கூடிய ஸ்டேக்.<br>தரவு <span class="gradb">நொடிகளில்</span> பாய்கிறது.',
   arch_lead:"பிளாக்-பாக்ஸ் ML இல்லை. ஒரு புகார் DNA இயந்திரத்தில் நுழைந்து, மதிப்பெண் பெற்று, இடத்துடன் பொருந்தி, அருகிலுள்ள பயனர்களுக்கு அனுப்பப்படுகிறது — ஒரு லேசான, ஹேக்கத்தான்-தயார் பைப்லைன்.",
@@ -1160,15 +1277,15 @@ const I18N={
   auth_switch_signin:'புதியவரா? <a onclick="setAuthMode(\'signup\')">கணக்கை உருவாக்கு</a>',
   auth_switch_signup:'ஏற்கனவே கணக்கு உள்ளதா? <a onclick="setAuthMode(\'signin\')">உள்நுழை</a>',
   auth_email:"மின்னஞ்சல் முகவரி", auth_password:"கடவுச்சொல்", auth_robot:"நான் ரோபோ இல்லை", auth_remember:"என்னை நினைவில் கொள்", auth_forgot:"கடவுச்சொல் மறந்துவிட்டதா?",
-  auth_secured:"Firebase மூலம் பாதுகாக்கப்பட்டது · உங்கள் கடவுச்சொல் குறியாக்கம்",
+  auth_secured:"Firebase Auth மூலம் பாதுகாப்பு · உங்கள் கடவுச்சொல்லை நாங்கள் பார்ப்பதோ சேமிப்பதோ இல்லை",
   auth_pfp:"சுயவிவரப் படம்", auth_upload:"புகைப்படத்தைப் பதிவேற்று", auth_username:"பயனர்பெயர்", auth_mobile:"மொபைல் எண்",
-  perm_title:"பாதுகாப்பை இயக்கவா?",
-  perm_body:'SafePay Guard உங்கள் <b>உள்வரும் அழைப்புகள் & SMS-ஐ ஸ்கிரீன்</b> செய்து, சமூக நோய் எதிர்ப்பு நெட்வொர்க்கைப் பயன்படுத்தி அறியப்பட்ட மோசடி எண்கள் மற்றும் போலி செய்திகளைத் தானாக தடுக்க அனுமதிக்கவும்.',
-  perm_no:"இப்போது வேண்டாம்", perm_yes:"பாதுகாப்பை அனுமதி",
-  perm_demo:"முன்மாதிரி - நேரலை அழைப்பு/SMS தடுப்பு SafePay Guard மொபைல் ஆப்பில் உங்கள் சாதன அனுமதியுடன் இயங்குகிறது.",
-  shield_on:"பாதுகாப்பு இயக்கம்", shield_title:"பாதுகாப்பு கவசம்", shield_sub:"அழைப்பு & SMS ஸ்கிரீனிங்", shield_blocked:"இன்று தடுக்கப்பட்ட அச்சுறுத்தல்கள்",
-  shield_check_ph:"எண் அல்லது அனுப்புநர் ID-ஐ சரிபார்", shield_report_ph:"தடுக்க மோசடி எண்ணைப் புகாரளி", shield_check:"சரிபார்", shield_report:"புகார்",
-  shield_demo:"டெமோ தடுப்புப்பட்டியல் - சமூகப் புகார்களால் வளர்கிறது. உண்மையான தடுப்புக்கு மொபைல் ஆப் + OS அனுமதி தேவை.",
+  perm_title:"மோசடி எண் சரிபார்ப்பைத் திறக்கவா?",
+  perm_body:"சமூகம் புகாரளித்த <b>சமீபத்திய மோசடி எண்களைப்</b> பாருங்கள், பதிலளிக்கும் முன் எந்த எண்ணையும் அனுப்புநர் ID-ஐயும் சரிபார்த்து, புதியவற்றைப் புகாரளியுங்கள்.",
+  perm_no:"இப்போது வேண்டாம்", perm_yes:"சரிபார்ப்பைத் திற",
+  perm_demo:"இணையதளம் உங்கள் அழைப்புகளையோ SMS-ஐயோ படிக்க முடியாது. தானியங்கித் தடுப்புக்கு மொபைல் ஆப் தேவை.",
+  shield_on:"மோசடி சரிபார்ப்பு", shield_title:"சமூகத் தடுப்புப்பட்டியல்", shield_sub:"சமூகப் புகார்களிலிருந்து நேரலை", shield_blocked:"சமூகம் குறித்த எண்கள்",
+  shield_check_ph:"எண் அல்லது அனுப்புநர் ID-ஐ சரிபார்", shield_report_ph:"மோசடி எண் அல்லது அனுப்புநர் ID-ஐப் புகாரளி", shield_check:"சரிபார்", shield_report:"புகார்",
+  shield_demo:"எண்கள் ஹாஷ் செய்து சேமிக்கப்பட்டு மறைத்துக் காட்டப்படும். 3 வெவ்வேறு நபர்கள் புகாரளித்த பிறகே ஒரு எண் அறியப்பட்ட மோசடியாகக் காட்டப்படும்.",
   gov_title:"சைபர் கிரைமில் புகார் அளி",
   gov_sub:"உங்களுக்குத் தெரிந்ததை நிரப்புங்கள் — தேசிய சைபர் கிரைம் புகார் போர்டலுக்கு தயார் புகாரை நாங்கள் உருவாக்குவோம். உங்கள் அனுமதியின்றி எதுவும் சமர்ப்பிக்கப்படாது.",
   gov_f_amount:"இழந்த தொகை (₹)", gov_f_date:"மோசடியின் தேதி & நேரம்", gov_f_bank:"உங்கள் வங்கி / வாலட்",

@@ -79,10 +79,19 @@ That link is perfect for a QR code on your title slide.
 ## Honest notes (good to know for judging)
 
 - **Sentinel AI is an on-device assistant** (rule + fraud-engine based), not a cloud LLM — so it's deep on fraud but not open-domain. Plugging in a real LLM API is a future step (needs a backend).
-- **Authentication is a front-end demo.** Nothing is stored or sent anywhere — accounts live only in the current browser session. For real accounts, use **Firebase Auth** (email + phone OTP; it hashes passwords for you) with **Firestore** for profiles/reports and **Firebase Storage** for profile pictures. Never store raw passwords, and protect data with Firestore Security Rules.
+- **Accounts are real (v2).** Firebase Authentication with email + password (with email verification) and Google sign-in. Sessions persist across reloads. Profiles live in Firestore and are private to their owner.
+- **Live numbers are real (v2).** The pulse, radar, impact dashboard and scam-number list are counted from community reports in Firestore. The Time Machine replay and the cinematic "Watch demo" are illustrative and say so.
+- **Guardrails live in `firestore.rules`**, not just the browser: verified accounts only, 20-second cooldown, no edits, size limits, personal-detail filter, one vote per account per number, 3 reporters before a number is "known scam". Rules are covered by emulator tests.
+- **Privacy:** messages are redacted on-device before upload, numbers are hashed and masked, and users can delete their reports or their whole account. See [privacy.html](privacy.html).
+- **Setup:** follow [FIREBASE_SETUP.md](FIREBASE_SETUP.md) once (create Firestore, publish rules, add indexes, enable Google sign-in).
 
 ---
 
 ## Tech
 
 Vanilla HTML / CSS / JavaScript · Canvas 2D (intro, globe, neural field, maps) · GSAP + Lenis (progressive enhancement) · Lucide icons (MIT) · General Sans / Satoshi / JetBrains Mono.
+
+## Tests
+```bash
+cd tests && npm install && npm test   # 36 security-rule checks + 20 end-to-end backend checks on the Firebase emulators
+```
