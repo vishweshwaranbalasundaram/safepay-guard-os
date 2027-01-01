@@ -288,7 +288,7 @@ function analyze(cb){
     const scam=risk>=55;
     if(scam){g.style.background='conic-gradient(var(--danger) calc(var(--v)*1%),rgba(255,255,255,.07) 0)';
       vhead.innerHTML='<span class="ic-sm">'+ICONS.alert+'</span>'+tt('scamHead');vsub.textContent='Do not pay, click, or share your PIN. This matches a known fraud pattern.';
-      badge.className='badge scam';badge.innerHTML='<span class="ic-sm">'+ICONS.dna+'</span> Antibody generated · nearby users being warned';badge.style.display='inline-flex';
+      badge.className='badge scam';badge.innerHTML='<span class="ic-sm">'+ICONS.dna+'</span> Scam pattern found · tap Report to community to warn others';badge.style.display='inline-flex';
     }else{g.style.background='conic-gradient(var(--green) calc(var(--v)*1%),rgba(255,255,255,.07) 0)';
       vhead.innerHTML='<span class="ic-sm">'+ICONS.check+'</span>'+tt('safeHead');vsub.textContent='No strong fraud signals found. Stay alert if it asks for money or a PIN.';
       badge.className='badge safe';badge.innerHTML='<span class="ic-sm">'+ICONS.check+'</span> No antibody needed';badge.style.display='inline-flex';
