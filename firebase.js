@@ -17,7 +17,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
-  query, where, orderBy, limit, getDocs, onSnapshot, writeBatch, serverTimestamp, increment,
+  query, where, orderBy, limit, getDocs, writeBatch, serverTimestamp, increment,
   Timestamp, getCountFromServer
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js';
@@ -43,7 +43,9 @@ const SPG_COOLDOWN_S = 20;     // must match firestore.rules
 const app = initializeApp(firebaseConfig);
 if (APP_CHECK_SITE_KEY) initializeAppCheck(app, { provider: new ReCaptchaV3Provider(APP_CHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
 const auth = getAuth(app);
-const db = getFirestore(app);
+// The project's Firestore database was created with the ID "default" (not the usual "(default)").
+const FIRESTORE_DB_ID = 'default';
+const db = getFirestore(app, FIRESTORE_DB_ID);
 // Local testing against the Firebase emulators: set window.SPG_EMULATOR = true before this script.
 if (window.SPG_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', 8080); }
 setPersistence(auth, browserLocalPersistence).catch(() => {});
@@ -232,9 +234,13 @@ async function fbReportNumber(raw, reason) {
   await batch.commit();
   return { masked: spgMask(norm), count: (snap.exists() ? snap.data().count : 0) + 1 };
 }
+// Polls instead of a realtime listener, so it works whether or not realtime is enabled on the database.
 function fbListenNumbers(cb) {
-  return onSnapshot(query(collection(db, 'numbers'), orderBy('updatedAt', 'desc'), limit(12)),
-    s => cb(s.docs.map(d => d.data())), () => cb([]));
+  const q = query(collection(db, 'numbers'), orderBy('updatedAt', 'desc'), limit(12));
+  const load = () => getDocs(q).then(s => cb(s.docs.map(d => d.data()))).catch(() => cb([]));
+  load();
+  const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
+  return () => clearInterval(t);
 }
 
 window.SafePayBackend = {

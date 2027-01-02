@@ -5,6 +5,8 @@ SafePay Guard OS uses Firebase **Authentication** (email + Google sign-in) and *
 Project: `safepay-guard` (already created). Open https://console.firebase.google.com/project/safepay-guard
 
 ## 1. Create the database
+> Status (Jan 2027): done. The database ID is `default` (not `(default)`), and `firebase.js` points at it. Rules are published and Google sign-in is on.
+
 Build → **Firestore Database** → **Create database** → choose **Production mode** → location **asia-south1 (Mumbai)** → Enable.
 
 ## 2. Publish the security rules
